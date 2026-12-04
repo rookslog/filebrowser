@@ -90,7 +90,12 @@ func (m *MemoryCache) Load(_ context.Context, key string) ([]byte, bool, error) 
 	if !ok {
 		return nil, false, nil
 	}
-	entry := elem.Value.(*memoryCacheEntry)
+	entry, ok := elem.Value.(*memoryCacheEntry)
+	if !ok || entry == nil {
+		m.lru.Remove(elem)
+		delete(m.items, key)
+		return nil, false, nil
+	}
 	if !entry.expiresAt.IsZero() && m.now().After(entry.expiresAt) {
 		m.removeElementLocked(elem)
 		return nil, false, nil
@@ -152,7 +157,12 @@ func (m *MemoryCache) purgeExpiredLocked(now time.Time) int {
 	removed := 0
 	for elem := m.lru.Back(); elem != nil; {
 		prev := elem.Prev()
-		entry := elem.Value.(*memoryCacheEntry)
+		entry, ok := elem.Value.(*memoryCacheEntry)
+		if !ok || entry == nil {
+			m.lru.Remove(elem)
+			elem = prev
+			continue
+		}
 		if !entry.expiresAt.IsZero() && now.After(entry.expiresAt) {
 			m.removeElementLocked(elem)
 			removed++
@@ -163,7 +173,11 @@ func (m *MemoryCache) purgeExpiredLocked(now time.Time) int {
 }
 
 func (m *MemoryCache) removeElementLocked(elem *list.Element) {
-	entry := elem.Value.(*memoryCacheEntry)
+	entry, ok := elem.Value.(*memoryCacheEntry)
+	if !ok || entry == nil {
+		m.lru.Remove(elem)
+		return
+	}
 	m.curBytes -= int64(len(entry.value))
 	clear(entry.value)
 	entry.value = nil
