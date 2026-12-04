@@ -13,16 +13,31 @@
         :description="$t('settings.configViewerDescription')" @click="openConfigViewerPrompt" />
     </div>
 
-    <div class="privacy-status-card" v-if="privacyLoaded">
-      <div class="privacy-status-header">
-        <h3><code>{{ privacySectionKey }}</code></h3>
-        <span class="privacy-readonly-badge">{{ $t("general.readOnly", { suffix: "" }) }}</span>
-      </div>
-      <div class="privacy-status-grid">
-        <div class="privacy-status-row" v-for="row in privacyRows" :key="row.key">
-          <span class="privacy-label"><code>{{ row.key }}</code></span>
-          <span class="privacy-value" :class="{ active: row.active }">{{ row.value }}</span>
+    <div v-if="privacyLoaded" class="privacy-section">
+      <h3 class="privacy-section-title">{{ privacySectionTitle }}</h3>
+      <div class="settings-items">
+        <div
+          class="item toggle-container privacy-mode-row"
+          @mouseenter="showConfigLockedTooltip"
+          @mouseleave="hideConfigLockedTooltip"
+        >
+          <div class="toggle-name-container">
+            <span class="toggle-name">{{ previewCacheModeLabel }}</span>
+            <HelpTooltipIcon :text="previewCacheModeDescription" />
+          </div>
+          <span class="privacy-mode-value">{{ previewCacheModeDisplay }}</span>
         </div>
+
+        <ToggleSwitch
+          v-for="item in privacyToggles"
+          :key="item.key"
+          class="item"
+          :model-value="item.value"
+          :name="item.name"
+          :description="item.description"
+          :disabled="true"
+          :value-tooltip="configLockedMessage"
+        />
       </div>
     </div>
   </div>
@@ -32,12 +47,18 @@
 import { notify } from "@/notify";
 import { state, mutations } from "@/store";
 import { get as getSettings, getAnalytics, updateAnalytics } from "@/api/settings";
+import HelpTooltipIcon from "@/components/HelpTooltipIcon.vue";
 import ToggleSwitch from "@/components/settings/ToggleSwitch.vue";
 import SettingsButton from "@/components/settings/SettingsButton.vue";
+import {
+  hideInteractiveTooltip,
+  showHoverTooltip,
+} from "@/utils/tooltipHelp.js";
 
 export default {
   name: "systemAdmin",
   components: {
+    HelpTooltipIcon,
     ToggleSwitch,
     SettingsButton,
   },
@@ -48,7 +69,10 @@ export default {
       publishSupported: false,
       analyticsLoading: false,
       privacyLoaded: false,
-      privacySectionKey: "server.privacy",
+      privacySectionTitle: "Privacy",
+      previewCacheModeLabel: "Preview cache mode",
+      previewCacheModeDescription:
+        "Configured via server.privacy.previewCacheMode in config.yaml (disk, memory, or none).",
       privacy: {
         previewCacheMode: "",
         memoryCacheMaxSizeMB: 0,
@@ -60,39 +84,43 @@ export default {
     };
   },
   computed: {
+    configLockedMessage() {
+      return this.$t("settings.userDefaultFieldLockedFromConfig");
+    },
     previewCacheModeDisplay() {
       const mode = (this.privacy.previewCacheMode || "disk").toLowerCase();
       if (mode === "memory") {
         const maxMB = this.privacy.memoryCacheMaxSizeMB > 0 ? this.privacy.memoryCacheMaxSizeMB : 64;
         const ttlSec = this.privacy.memoryCacheTTLSeconds > 0 ? this.privacy.memoryCacheTTLSeconds : 300;
-        return `memory (${maxMB} MiB, ${ttlSec}s TTL)`;
+        return `Memory (${maxMB} MiB, ${ttlSec}s TTL)`;
       }
-      return mode;
+      if (mode === "none") {
+        return "None";
+      }
+      return "Disk";
     },
-    privacyRows() {
-      const enabledLabel = this.$t("general.enabled", { suffix: "" });
-      const disabledLabel = this.$t("general.disabled", { suffix: "" });
-      const mode = (this.privacy.previewCacheMode || "disk").toLowerCase();
+    privacyToggles() {
       return [
         {
-          key: "previewCacheMode",
-          value: this.previewCacheModeDisplay,
-          active: mode === "memory" || mode === "none",
-        },
-        {
           key: "noStoreResponses",
-          value: this.privacy.noStoreResponses ? enabledLabel : disabledLabel,
-          active: this.privacy.noStoreResponses,
+          name: "No-store HTTP responses",
+          description:
+            "Send Cache-Control: private, no-store on content, preview, stream, and API responses (server.privacy.noStoreResponses).",
+          value: this.privacy.noStoreResponses,
         },
         {
           key: "redactLogPaths",
-          value: this.privacy.redactLogPaths ? enabledLabel : disabledLabel,
-          active: this.privacy.redactLogPaths,
+          name: "Redact paths in logs",
+          description:
+            "Omit filenames, paths, and URL query strings from operational error and panic logs (server.privacy.redactLogPaths).",
+          value: this.privacy.redactLogPaths,
         },
         {
           key: "purgeActivityWhenDisabled",
-          value: this.privacy.purgeActivityWhenDisabled ? enabledLabel : disabledLabel,
-          active: this.privacy.purgeActivityWhenDisabled,
+          name: "Purge activity when disabled",
+          description:
+            "Continue running activity retention purges even when database.activity.disabled is true (server.privacy.purgeActivityWhenDisabled).",
+          value: this.privacy.purgeActivityWhenDisabled,
         },
       ];
     },
@@ -105,6 +133,12 @@ export default {
     await Promise.all([this.loadAnalytics(), this.loadPrivacyStatus()]);
   },
   methods: {
+    showConfigLockedTooltip(event) {
+      showHoverTooltip(this.configLockedMessage, event);
+    },
+    hideConfigLockedTooltip() {
+      hideInteractiveTooltip();
+    },
     async loadPrivacyStatus() {
       try {
         const serverSettings = await getSettings("server");
@@ -183,59 +217,36 @@ export default {
   margin-top: 1em;
 }
 
-.privacy-status-card {
+.privacy-section {
   margin-top: 1.5em;
-  padding: 1em 1.25em;
-  border-radius: 0.75em;
-  background: var(--surfaceSecondary);
-  border: 1px solid var(--divider);
-}
-
-.privacy-status-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75em;
-  margin-bottom: 0.75em;
-}
-
-.privacy-status-header h3 {
-  margin: 0;
-  font-size: 1em;
-}
-
-.privacy-readonly-badge {
-  font-size: 0.75em;
-  padding: 0.2em 0.6em;
-  border-radius: 999px;
-  border: 1px solid var(--divider);
-  color: var(--textSecondary);
-}
-
-.privacy-status-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5em;
-}
-
-.privacy-status-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1em;
-  padding: 0.35em 0;
+  padding-top: 1em;
   border-top: 1px solid var(--divider);
 }
 
-.privacy-label {
-  color: var(--textSecondary);
-}
-
-.privacy-value {
+.privacy-section-title {
+  margin: 0 0 0.25em;
+  padding: 0 1em;
+  font-size: 1rem;
   font-weight: 600;
+  color: var(--textPrimary);
 }
 
-.privacy-value.active {
-  color: var(--primaryColor);
+.privacy-mode-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 1rem;
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.toggle-name-container {
+  display: flex;
+  align-items: center;
+}
+
+.privacy-mode-value {
+  color: var(--textSecondary);
+  font-size: 0.95rem;
 }
 </style>
