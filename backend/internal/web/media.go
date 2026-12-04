@@ -68,30 +68,30 @@ func subtitlesHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 		path = d.IndexPath
 		fileUser = d.ShareUser
 		fileOpts = utils.FileOptions{
-			Path:                     path,
-			Source:                   source,
-			Expand:                   true,
-			Content:                  false,
-			Metadata: true,
-			ShowHidden: d.Share.ShowHidden,
-			HideFileExt:              d.User.HideFileExt,
-			FollowSymlinks:           false,
-			SkipExtendedAttrs:        false,
+			Path:              path,
+			Source:            source,
+			Expand:            true,
+			Content:           false,
+			Metadata:          true,
+			ShowHidden:        d.Share.ShowHidden,
+			HideFileExt:       d.User.HideFileExt,
+			FollowSymlinks:    false,
+			SkipExtendedAttrs: false,
 		}
 	} else {
 		if source == "" {
 			return http.StatusBadRequest, fmt.Errorf("source is required")
 		}
 		fileOpts = utils.FileOptions{
-			FollowSymlinks:           true,
-			Path:                     path,
-			Source:                   source,
-			Expand:                   true,
-			Content:                  false,
-			Metadata: true,
-			ShowHidden: d.User.ShowHidden,
-			HideFileExt:              d.User.HideFileExt,
-			SkipExtendedAttrs:        false,
+			FollowSymlinks:    true,
+			Path:              path,
+			Source:            source,
+			Expand:            true,
+			Content:           false,
+			Metadata:          true,
+			ShowHidden:        d.User.ShowHidden,
+			HideFileExt:       d.User.HideFileExt,
+			SkipExtendedAttrs: false,
 		}
 	}
 
@@ -175,7 +175,7 @@ func subtitlesHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 	// Return raw content with appropriate content type
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", "inline")
-	w.Header().Set("Cache-Control", "private")
+	w.Header().Set("Cache-Control", privateCacheControl("private"))
 	http.ServeContent(w, r, name, time.Now(), bytes.NewReader([]byte(content)))
 	return http.StatusOK, nil
 }
@@ -244,17 +244,17 @@ func metadataHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, e
 	}
 	albumArt := r.URL.Query().Get("albumArt") == "true"
 	fileInfo, err := files.FileInfoFaster(utils.FileOptions{
-		FollowSymlinks:           true,
-		Path:                     path,
-		Source:                   source,
-		Expand:                   true,
-		Content:                  false,
-		Metadata: true,
-		AlbumArt: albumArt,
-		ShowHidden: d.User.ShowHidden,
-		HideFileExt:              d.User.HideFileExt,
-		SkipExtendedAttrs:        false,
-		ShowSharedAttr:           true,
+		FollowSymlinks:    true,
+		Path:              path,
+		Source:            source,
+		Expand:            true,
+		Content:           false,
+		Metadata:          true,
+		AlbumArt:          albumArt,
+		ShowHidden:        d.User.ShowHidden,
+		HideFileExt:       d.User.HideFileExt,
+		SkipExtendedAttrs: false,
+		ShowSharedAttr:    true,
 	}, d.User)
 	if err != nil {
 		return ErrToStatus(err), err
@@ -282,15 +282,15 @@ func publicMetadataHandler(w http.ResponseWriter, r *http.Request, d *Context) (
 		return http.StatusNotFound, fmt.Errorf("source not found")
 	}
 	fileInfo, err := files.FileInfoFaster(utils.FileOptions{
-		Path:                     d.IndexPath,
-		Source:                   sourceCfg.Name,
-		Expand:                   true,
-		Content:                  false,
-		Metadata: true,
-		AlbumArt: albumArt,
-		ShowHidden: d.Share.ShowHidden,
-		HideFileExt:              d.User.HideFileExt,
-		FollowSymlinks:           false,
+		Path:           d.IndexPath,
+		Source:         sourceCfg.Name,
+		Expand:         true,
+		Content:        false,
+		Metadata:       true,
+		AlbumArt:       albumArt,
+		ShowHidden:     d.Share.ShowHidden,
+		HideFileExt:    d.User.HideFileExt,
+		FollowSymlinks: false,
 	}, d.ShareUser)
 	if err != nil {
 		return ErrToStatus(err), err

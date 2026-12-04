@@ -5,35 +5,60 @@
         :name="$t('profileSettings.disableUpdateNotifications')"
         :description="$t('profileSettings.disableUpdateNotificationsDescription')" />
       <ToggleSwitch class="item" v-model="analyticsEnabled" :disabled="analyticsLoading || !publishSupported"
-        @update:model-value="updateAnalytics" :name="$t('settings.analyticsEnabled')"
+        @update:modelValue="updateAnalytics" :name="$t('settings.analyticsEnabled')"
         :description="$t('settings.analyticsEnabledDescription')" />
       <SettingsButton class="item" :name="$t('settings.analyticsView')"
-        :description="$t('settings.analyticsViewDescription')" @activate="openAnalyticsPrompt" />
+        :description="$t('settings.analyticsViewDescription')" @click="openAnalyticsPrompt" />
       <SettingsButton class="item" :name="$t('settings.configViewerOpen')"
-        :description="$t('settings.configViewerDescription')" @activate="openConfigViewerPrompt" />
-      <ToggleSwitch class="item" v-model="media.alwaysUseOnlyOffice"
-        :disabled="onlyOfficeDisabled"
-        :value-tooltip="isLocked('alwaysUseOnlyOffice') ? $t('settings.lockedFromConfig') : ''"
-        :name="$t('media.alwaysUseOffice')"
-        :description="$t('media.alwaysUseOfficeDescription')"
-        @update:model-value="saveAlwaysUseOnlyOffice" />
-      <SettingsButton v-if="mediaLoadFailed" class="item" :name="$t('general.retry', { suffix: '' })"
-        :description="$t('media.updateFailed')" @activate="loadMedia" />
+        :description="$t('settings.configViewerDescription')" @click="openConfigViewerPrompt" />
+    </div>
+
+    <div v-if="privacyLoaded" class="privacy-section">
+      <h3 class="privacy-section-title">{{ privacySectionTitle }}</h3>
+      <div class="settings-items">
+        <div
+          class="item toggle-container privacy-mode-row"
+          @mouseenter="showConfigLockedTooltip"
+          @mouseleave="hideConfigLockedTooltip"
+        >
+          <div class="toggle-name-container">
+            <span class="toggle-name">{{ previewCacheModeLabel }}</span>
+            <HelpTooltipIcon :text="previewCacheModeDescription" />
+          </div>
+          <span class="privacy-mode-value">{{ previewCacheModeDisplay }}</span>
+        </div>
+
+        <ToggleSwitch
+          v-for="item in privacyToggles"
+          :key="item.key"
+          class="item"
+          :model-value="item.value"
+          :name="item.name"
+          :description="item.description"
+          :disabled="true"
+          :value-tooltip="configLockedMessage"
+        />
+      </div>
     </div>
   </div>
 </template>
 
 <script>
-import { notify } from "@/notify/index.ts";
-import { state, mutations } from "@/store/index.ts";
-import { getAnalytics, updateAnalytics, getMediaSettings } from "@/api/settings.js";
-import { emptyMediaSettings, mergeMediaSettings, saveMediaSettingsPatch } from "@/utils/mediaSettings.js";
+import { notify } from "@/notify";
+import { state, mutations } from "@/store";
+import { get as getSettings, getAnalytics, updateAnalytics } from "@/api/settings";
+import HelpTooltipIcon from "@/components/HelpTooltipIcon.vue";
 import ToggleSwitch from "@/components/settings/ToggleSwitch.vue";
 import SettingsButton from "@/components/settings/SettingsButton.vue";
+import {
+  hideInteractiveTooltip,
+  showHoverTooltip,
+} from "@/utils/tooltipHelp.js";
 
 export default {
   name: "systemAdmin",
   components: {
+    HelpTooltipIcon,
     ToggleSwitch,
     SettingsButton,
   },
@@ -43,21 +68,61 @@ export default {
       analyticsEnabled: false,
       publishSupported: false,
       analyticsLoading: false,
-      media: emptyMediaSettings(),
-      /** Media settings pinned in the config file cannot be changed here. */
-      lockedFromConfigPaths: [],
-      lockMessage: "",
-      /** True only after media settings and lock metadata both loaded. */
-      mediaLoaded: false,
-      mediaLoadFailed: false,
-      /** Last value the server confirmed. A failed or skipped save restores it. */
-      confirmedOnlyOffice: false,
-      savingOnlyOffice: false,
+      privacyLoaded: false,
+      privacySectionTitle: "Privacy",
+      previewCacheModeLabel: "Preview cache mode",
+      previewCacheModeDescription:
+        "Configured via server.privacy.previewCacheMode in config.yaml (disk, memory, or none).",
+      privacy: {
+        previewCacheMode: "",
+        memoryCacheMaxSizeMB: 0,
+        memoryCacheTTLSeconds: 0,
+        noStoreResponses: false,
+        redactLogPaths: false,
+        purgeActivityWhenDisabled: false,
+      },
     };
   },
   computed: {
-    onlyOfficeDisabled() {
-      return !this.mediaLoaded || this.savingOnlyOffice || this.isLocked("alwaysUseOnlyOffice");
+    configLockedMessage() {
+      return this.$t("settings.userDefaultFieldLockedFromConfig");
+    },
+    previewCacheModeDisplay() {
+      const mode = (this.privacy.previewCacheMode || "disk").toLowerCase();
+      if (mode === "memory") {
+        const maxMB = this.privacy.memoryCacheMaxSizeMB > 0 ? this.privacy.memoryCacheMaxSizeMB : 64;
+        const ttlSec = this.privacy.memoryCacheTTLSeconds > 0 ? this.privacy.memoryCacheTTLSeconds : 300;
+        return `Memory (${maxMB} MiB, ${ttlSec}s TTL)`;
+      }
+      if (mode === "none") {
+        return "None";
+      }
+      return "Disk";
+    },
+    privacyToggles() {
+      return [
+        {
+          key: "noStoreResponses",
+          name: "No-store HTTP responses",
+          description:
+            "Send Cache-Control: private, no-store on content, preview, stream, and API responses (server.privacy.noStoreResponses).",
+          value: this.privacy.noStoreResponses,
+        },
+        {
+          key: "redactLogPaths",
+          name: "Redact paths in logs",
+          description:
+            "Omit filenames, paths, and URL query strings from operational error and panic logs (server.privacy.redactLogPaths).",
+          value: this.privacy.redactLogPaths,
+        },
+        {
+          key: "purgeActivityWhenDisabled",
+          name: "Purge activity when disabled",
+          description:
+            "Continue running activity retention purges even when database.activity.disabled is true (server.privacy.purgeActivityWhenDisabled).",
+          value: this.privacy.purgeActivityWhenDisabled,
+        },
+      ];
     },
   },
   async mounted() {
@@ -65,60 +130,27 @@ export default {
       disableUpdateNotifications: false,
       ...state.user,
     };
-    await this.loadAnalytics();
-    await this.loadMedia();
+    await Promise.all([this.loadAnalytics(), this.loadPrivacyStatus()]);
   },
   methods: {
-    async loadMedia() {
-      this.mediaLoadFailed = false;
+    showConfigLockedTooltip(event) {
+      showHoverTooltip(this.configLockedMessage, event);
+    },
+    hideConfigLockedTooltip() {
+      hideInteractiveTooltip();
+    },
+    async loadPrivacyStatus() {
       try {
-        const data = await getMediaSettings();
-        this.media = mergeMediaSettings(data);
-        this.lockedFromConfigPaths = Array.isArray(data?.lockedFromConfigPaths)
-          ? data.lockedFromConfigPaths
-          : [];
-        this.lockMessage = typeof data?.lockMessage === "string" ? data.lockMessage : "";
-        this.confirmedOnlyOffice = this.media.alwaysUseOnlyOffice;
-        // Enable the control only after both parts loaded.
-        this.mediaLoaded = true;
+        const serverSettings = await getSettings("server");
+        if (serverSettings?.privacy) {
+          this.privacy = {
+            ...this.privacy,
+            ...serverSettings.privacy,
+          };
+        }
+        this.privacyLoaded = true;
       } catch (e) {
         console.error(e);
-        this.mediaLoaded = false;
-        this.mediaLoadFailed = true;
-        notify.showErrorToast(this.$t("media.updateFailed"));
-      }
-    },
-    isLocked(path) {
-      return this.lockedFromConfigPaths.includes(path);
-    },
-    async saveAlwaysUseOnlyOffice() {
-      // Saves never overlap. A change that arrives during a save is reverted, so the
-      // control never shows a value the server has not confirmed.
-      if (this.savingOnlyOffice) {
-        this.media.alwaysUseOnlyOffice = this.confirmedOnlyOffice;
-        return;
-      }
-      this.savingOnlyOffice = true;
-      try {
-        const { skipped, media } = await saveMediaSettingsPatch(
-          { alwaysUseOnlyOffice: this.media.alwaysUseOnlyOffice },
-          this.lockedFromConfigPaths,
-        );
-        if (skipped) {
-          this.media.alwaysUseOnlyOffice = this.confirmedOnlyOffice;
-          notify.showSuccessToast(this.lockMessage || this.$t("settings.lockedFromConfig"));
-          return;
-        }
-        this.media = media;
-        this.confirmedOnlyOffice = media.alwaysUseOnlyOffice;
-        void mutations.syncMediaSettings();
-        notify.showSuccessToast(this.$t("settings.settingsUpdated"));
-      } catch (e) {
-        // v-model already changed the local value. Show the value the server still has.
-        this.media.alwaysUseOnlyOffice = this.confirmedOnlyOffice;
-        notify.showError(e?.message || this.$t("media.updateFailed"));
-      } finally {
-        this.savingOnlyOffice = false;
       }
     },
     async updateSettings(event) {
@@ -183,5 +215,38 @@ export default {
 <style scoped>
 .card-content {
   margin-top: 1em;
+}
+
+.privacy-section {
+  margin-top: 1.5em;
+  padding-top: 1em;
+  border-top: 1px solid var(--divider);
+}
+
+.privacy-section-title {
+  margin: 0 0 0.25em;
+  padding: 0 1em;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--textPrimary);
+}
+
+.privacy-mode-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 1rem;
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.toggle-name-container {
+  display: flex;
+  align-items: center;
+}
+
+.privacy-mode-value {
+  color: var(--textSecondary);
+  font-size: 0.95rem;
 }
 </style>

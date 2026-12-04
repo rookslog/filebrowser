@@ -40,7 +40,7 @@ func (s *Service) GenerateImageFromDoc(ctx context.Context, file iteminfo.Extend
 		return nil, nil
 	}
 	if timeoutCtx.Err() != nil {
-		return nil, fmt.Errorf("document preview generation timed out after %s for '%s'", timeout, file.Name)
+		return nil, fmt.Errorf("document preview generation timed out after %s for '%s'", timeout, redactPreviewIdentifier(file.Name))
 	}
 	return imageBytes, nil
 }

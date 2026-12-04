@@ -173,6 +173,7 @@ func StartFilebrowser() {
 	if indexDB != nil {
 		indexDB.Close()
 	}
+	preview.ClearMemoryCache()
 	if settings.Config.Server.CacheDirCleanup {
 		logger.Debugf("clearing cache dir: %s", settings.Config.Server.CacheDir)
 		fileutils.ClearCacheDir(settings.Config.Server.CacheDir)

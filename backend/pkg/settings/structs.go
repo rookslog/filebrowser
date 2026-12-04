@@ -68,12 +68,12 @@ type Environment struct {
 
 type Server struct {
 	SearchResultsLimit           int            `json:"searchResultsLimit" yaml:"searchResultsLimit" validate:"gte=1,lte=5000"` // maximum requested search results across all sources, hard max 5000 (default: 1000); quick search defaults to 100, advanced search to 500; size viewer remains limited to 200
-	MinSearchLength              int            `json:"minSearchLength" yaml:"minSearchLength"`                        // minimum length of search query to begin searching (default: 3)
-	DisableUpdateCheck           bool           `json:"disableUpdateCheck"`                                            // disables backend update check service
-	NumImageProcessors           int            `json:"numImageProcessors"`                                            // number of concurrent image processing jobs used to create previews, default is 4.
-	DisablePreviews              bool           `json:"disablePreviews"`                                               // disable all previews thumbnails, simple icons will be used
-	DisableResize                bool           `json:"disablePreviewResize"`                                          // disable resizing of previews for faster loading over slow connections
-	DisableTypeDetectionByHeader bool           `json:"disableTypeDetectionByHeader"`                                  // disable type detection by header, useful if filesystem is slow.
+	MinSearchLength              int            `json:"minSearchLength" yaml:"minSearchLength"`                                 // minimum length of search query to begin searching (default: 3)
+	DisableUpdateCheck           bool           `json:"disableUpdateCheck"`                                                     // disables backend update check service
+	NumImageProcessors           int            `json:"numImageProcessors"`                                                     // number of concurrent image processing jobs used to create previews, default is 4.
+	DisablePreviews              bool           `json:"disablePreviews"`                                                        // disable all previews thumbnails, simple icons will be used
+	DisableResize                bool           `json:"disablePreviewResize"`                                                   // disable resizing of previews for faster loading over slow connections
+	DisableTypeDetectionByHeader bool           `json:"disableTypeDetectionByHeader"`                                           // disable type detection by header, useful if filesystem is slow.
 	Logging                      []LogConfig    `json:"logging" yaml:"logging"`
 	Sources                      []*Source      `json:"sources" validate:"required,dive"`
 	CacheDir                     string         `json:"cacheDir"`          // path to the cache directory, used for thumbnails and other cached files
@@ -82,10 +82,28 @@ type Server struct {
 	MaxArchiveSizeGB             int64          `json:"maxArchiveSize"`    // maximum archive/unarchive size in GB. 0 means no limit. (default: 20)
 	Filesystem                   Filesystem     `json:"filesystem"`        // filesystem settings
 	IndexSqlConfig               IndexSqlConfig `json:"indexSqlConfig"`    // Index database SQL configuration
+	Privacy                      PrivacyConfig  `json:"privacy,omitempty" yaml:"privacy,omitempty"`
 	// not exposed to config
 	SourceMap    map[string]*Source `json:"-" validate:"omitempty"` // uses realpath as key
 	NameToSource map[string]*Source `json:"-" validate:"omitempty"` // uses name as key
 	DatabaseV2   Database           `json:"database"`               // SQLite database configuration
+}
+
+const (
+	PreviewCacheModeDisk   = "disk"
+	PreviewCacheModeMemory = "memory"
+	PreviewCacheModeNone   = "none"
+)
+
+// PrivacyConfig holds opt-in, independently configurable controls for minimizing
+// identifiable residual data in caches, HTTP responses, operational logs, and activity history.
+type PrivacyConfig struct {
+	PreviewCacheMode          string `json:"previewCacheMode,omitempty" yaml:"previewCacheMode,omitempty" validate:"omitempty,oneof=disk memory none"` // "disk" (default), "memory" (bounded RAM LRU+TTL), or "none"
+	MemoryCacheMaxSizeMB      int64  `json:"memoryCacheMaxSizeMB,omitempty" yaml:"memoryCacheMaxSizeMB,omitempty" validate:"omitempty,gte=0"`          // max RAM in MiB for memory preview cache (default: 64)
+	MemoryCacheTTLSeconds     int    `json:"memoryCacheTTLSeconds,omitempty" yaml:"memoryCacheTTLSeconds,omitempty" validate:"omitempty,gte=0"`        // TTL in seconds for memory preview cache entries (default: 300)
+	NoStoreResponses          bool   `json:"noStoreResponses,omitempty" yaml:"noStoreResponses,omitempty"`                                             // send Cache-Control: private, no-store on content, preview, stream, and API responses
+	RedactLogPaths            bool   `json:"redactLogPaths,omitempty" yaml:"redactLogPaths,omitempty"`                                                 // omit filenames, paths, and URL query strings from operational error and panic logs
+	PurgeActivityWhenDisabled bool   `json:"purgeActivityWhenDisabled,omitempty" yaml:"purgeActivityWhenDisabled,omitempty"`                           // continue running activity retention purges even when database.activity.disabled is true
 }
 
 type ActivityConfig struct {

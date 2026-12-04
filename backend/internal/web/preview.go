@@ -109,7 +109,11 @@ func previewHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, er
 		FollowSymlinks: true,
 	}, d.User)
 	if err != nil {
-		logger.Errorf("error getting file info: %v", err)
+		if settings.Config.Server.Privacy.RedactLogPaths {
+			logger.Errorf("error getting file info (status %d)", ErrToStatus(err))
+		} else {
+			logger.Errorf("error getting file info: %v", err)
+		}
 		return ErrToStatus(err), err
 	}
 	d.FileInfo = *fileInfo
@@ -189,7 +193,7 @@ func rawFileHandler(w http.ResponseWriter, r *http.Request, file iteminfo.Extend
 
 	SetContentDisposition(w, r, file.Name, false)
 
-	w.Header().Set("Cache-Control", "private")
+	w.Header().Set("Cache-Control", privateCacheControl("private"))
 	http.ServeContent(w, r, file.Name, file.ModTime, fd)
 	return 0, nil
 }
@@ -369,17 +373,17 @@ func PreviewHelperFunc(w http.ResponseWriter, r *http.Request, d *Context) (int,
 
 		// Check if it was a context timeout (server-side timeout)
 		if ctx.Err() == context.DeadlineExceeded || errors.Is(err, context.DeadlineExceeded) {
-			logger.Errorf("Preview timeout for file '%s' after 15 seconds", d.FileInfo.Name)
+			logger.Errorf("Preview timeout for file '%s' after 15 seconds", redactLogIdentifier(d.FileInfo.Name))
 			return http.StatusRequestTimeout, fmt.Errorf("preview generation timed out after 15 seconds")
 		}
 
 		// Log detailed error information for actual server errors
 		logger.Errorf("Preview generation failed for file '%s' (type: %s, size: %s, seek: %d%%): %v",
-			d.FileInfo.Name, d.FileInfo.Type, previewSize, seekPercentage, err)
+			redactLogIdentifier(d.FileInfo.Name), d.FileInfo.Type, previewSize, seekPercentage, err)
 
 		return http.StatusInternalServerError, err
 	}
-	w.Header().Set("Cache-Control", "private")
+	w.Header().Set("Cache-Control", privateCacheControl("private"))
 	// Embedded previews can be returned unchanged (PNG, GIF, WebP), so sniff the bytes
 	// instead of assuming JPEG. Generated previews are JPEG and sniff as such.
 	contentType := http.DetectContentType(previewImg)

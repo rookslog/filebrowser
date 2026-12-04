@@ -188,6 +188,7 @@ func RenderJSON(w http.ResponseWriter, r *http.Request, data interface{}, status
 	}
 	payloadSizeKB := len(marsh) / 1024
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	applyNoStoreJSONHeader(w)
 	if acceptsGzip(r) && payloadSizeKB > 10 {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.WriteHeader(code)
