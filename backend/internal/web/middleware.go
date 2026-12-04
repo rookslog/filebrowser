@@ -137,17 +137,17 @@ func withHashFileHelper(fn handleFunc) handleFunc {
 			return fn(w, r, data)
 		}
 		file, err := FileInfoFasterFunc(utils.FileOptions{
-			Path:                     pathWithoutUserScope,
-			Source:                   source.Name,
-			Expand:                   true,
-			Content:                  getContent,
-			Metadata:                 getMetadata,
-			AlbumArt:   strings.Contains(r.URL.Path, "/preview"),
-			ShowHidden: link.ShowHidden,
-			HideFileExt:              link.HideFileExt,
-			FollowSymlinks:           true,
-			ShowPinnedItems:          true,
-			ShareHash:                hash,
+			Path:            pathWithoutUserScope,
+			Source:          source.Name,
+			Expand:          true,
+			Content:         getContent,
+			Metadata:        getMetadata,
+			AlbumArt:        strings.Contains(r.URL.Path, "/preview"),
+			ShowHidden:      link.ShowHidden,
+			HideFileExt:     link.HideFileExt,
+			FollowSymlinks:  true,
+			ShowPinnedItems: true,
+			ShareHash:       hash,
 		}, data.ShareUser)
 		if err != nil {
 			logger.Errorf("error fetching file info for share. hash=%v path=%v error=%v", hash, path, err)
@@ -856,10 +856,7 @@ func LoggingMiddleware(next http.Handler) http.Handler {
 					panic(rcv)
 				}
 				method := r.Method
-				url := r.URL.Path
-				if r.URL.RawQuery != "" {
-					url += "?" + redactAccessToken(r.URL.RawQuery)
-				}
+				reqURL := redactLogURL(r)
 				username := "unknown" // Default username
 
 				// Attempt to get username from ResponseWriterWrapper if it's set
@@ -872,7 +869,7 @@ func LoggingMiddleware(next http.Handler) http.Handler {
 				stackTrace := string(buf[:n])
 
 				logger.Errorf("PANIC RECOVERED: %v\nUser: %s\nMethod: %s\nURL: %s\nRemoteAddr: %s\nGo Stack Trace:\n%s",
-					rcv, username, method, url, GetRemoteIP(r), stackTrace)
+					rcv, username, method, reqURL, GetRemoteIP(r), stackTrace)
 
 				// Attempt to send a 500 error response to the client
 				// This is a best-effort; the connection might be broken or process too unstable.
@@ -898,10 +895,7 @@ func LoggingMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(wrappedWriter, r)
 
 		// Existing logging logic for normal requests
-		fullURL := r.URL.Path
-		if r.URL.RawQuery != "" {
-			fullURL += "?" + redactAccessToken(r.URL.RawQuery)
-		}
+		fullURL := redactLogURL(r)
 		truncUser := wrappedWriter.User
 		if truncUser == "" {
 			truncUser = "N/A" // Handle case where user might not be set (e.g., if panic occurred before user auth)

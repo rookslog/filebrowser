@@ -416,7 +416,7 @@ func capStreamByteRange(start, end int64) (int64, int64) {
 func setStreamResponseHeaders(w http.ResponseWriter, r *http.Request, displayFileName string, size int64) {
 	SetContentDisposition(w, r, displayFileName, true)
 	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("Cache-Control", "private")
+	w.Header().Set("Cache-Control", privateCacheControl("private"))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if contentType := mime.TypeByExtension(strings.ToLower(filepathExt(displayFileName))); contentType != "" {
 		w.Header().Set("Content-Type", contentType)
@@ -541,7 +541,7 @@ func ServeSingleFile(w http.ResponseWriter, r *http.Request, d *Context, source 
 	// (ServeContent answers 304 when unchanged) instead of reusing a stale copy. The ETag,
 	// from mtime in nanoseconds and size, catches an edit within the same second, which
 	// If-Modified-Since cannot; it costs no read of the file.
-	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("Cache-Control", privateCacheControl("private, no-cache"))
 	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, fileInfo.ModTime().UnixNano(), fileInfo.Size()))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 

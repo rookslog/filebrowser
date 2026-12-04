@@ -158,7 +158,7 @@ func archiveAttachmentStem(fileList []string, realPath string) string {
 func serveArchiveWithServeContent(w http.ResponseWriter, r *http.Request, d *Context, rs io.ReadSeeker, fi os.FileInfo, originalFileName string) (int, error) {
 	SetContentDisposition(w, r, originalFileName, false)
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Cache-Control", "private")
+	w.Header().Set("Cache-Control", privateCacheControl("private"))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	reader := rs
@@ -894,7 +894,7 @@ func BuildAndStreamArchive(w http.ResponseWriter, r *http.Request, d *Context, s
 		}
 		SetContentDisposition(w, r, originalFileName, false)
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Cache-Control", "private")
+		w.Header().Set("Cache-Control", privateCacheControl("private"))
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
 		writer := io.Writer(w)

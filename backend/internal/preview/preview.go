@@ -62,12 +62,28 @@ func NewPreviewGenerator(concurrencyLimit int, cacheDir string) *Service {
 	}
 
 	var fileCache diskcache.Interface
-	// Use file cache if cacheDir is specified
 	var err error
-	fileCache, err = diskcache.NewFileCacheWithLimit(actualCacheDir, max(settings.Config.Server.CacheDirMaxSizeMB, 0)*1024*1024)
-	if err != nil {
-		logger.Error("The cache dir could not be created. Make sure the user that you executed the program with has access to create directories in the local path. See  ")
-		logger.Fatalf("failed to create file cache path, which is now require to run the server: %v", err)
+	switch strings.ToLower(strings.TrimSpace(settings.Config.Server.Privacy.PreviewCacheMode)) {
+	case settings.PreviewCacheModeNone:
+		fileCache = diskcache.NewNoOp()
+		logger.Info("Preview cache mode: none (caching disabled)")
+	case settings.PreviewCacheModeMemory:
+		maxMB := settings.Config.Server.Privacy.MemoryCacheMaxSizeMB
+		if maxMB <= 0 {
+			maxMB = 64
+		}
+		ttlSeconds := settings.Config.Server.Privacy.MemoryCacheTTLSeconds
+		if ttlSeconds <= 0 {
+			ttlSeconds = 300
+		}
+		fileCache = diskcache.NewMemoryCache(maxMB*1024*1024, time.Duration(ttlSeconds)*time.Second)
+		logger.Infof("Preview cache mode: memory (max %d MiB, TTL %ds)", maxMB, ttlSeconds)
+	default:
+		fileCache, err = diskcache.NewFileCacheWithLimit(actualCacheDir, max(settings.Config.Server.CacheDirMaxSizeMB, 0)*1024*1024)
+		if err != nil {
+			logger.Error("The cache dir could not be created. Make sure the user that you executed the program with has access to create directories in the local path. See  ")
+			logger.Fatalf("failed to create file cache path, which is now require to run the server: %v", err)
+		}
 	}
 	// Create directories recursively using the determined cache directory
 	err = os.MkdirAll(filepath.Join(actualCacheDir, "thumbnails", "docs"), fileutils.PermDir)
@@ -194,6 +210,23 @@ func GetTextPreview(ctx context.Context, realPath, kind string) (TextPreviewResu
 		return TextPreviewResult{}, ErrPreviewServiceUnavailable
 	}
 	return service.ReadTextPreview(ctx, realPath, kind)
+}
+
+// ClearMemoryCache clears and zeroes any in-memory preview cache entries.
+func ClearMemoryCache() {
+	if service == nil {
+		return
+	}
+	if mc, ok := service.fileCache.(*diskcache.MemoryCache); ok {
+		mc.Clear()
+	}
+}
+
+func redactPreviewIdentifier(val string) string {
+	if settings.Config.Server.Privacy.RedactLogPaths {
+		return "[redacted]"
+	}
+	return val
 }
 
 func GetPreviewForFile(ctx context.Context, file iteminfo.ExtendedFileInfo, previewSize, url string, seekPercentage int) ([]byte, error) {
@@ -396,7 +429,7 @@ func (s *Service) generateVideoPreviewBytes(ctx context.Context, file iteminfo.E
 		// Don't log client cancellations as errors
 		if ctx.Err() != context.Canceled {
 			logger.Errorf("Video preview generation failed for '%s' (path: %s, seek: %d%%): %v",
-				file.Name, file.RealPath, videoSeekPercentage, err)
+				redactPreviewIdentifier(file.Name), redactPreviewIdentifier(file.RealPath), videoSeekPercentage, err)
 		}
 		return nil, fmt.Errorf("failed to create image for video file: %w", err)
 	}
@@ -415,7 +448,7 @@ func (s *Service) generateImagePreview(ctx context.Context, file iteminfo.Extend
 	// Stream from file instead of os.ReadFile so we don't load every image fully into memory
 	f, err := os.Open(file.RealPath)
 	if err != nil {
-		logger.Errorf("Failed to open image file '%s' (path: %s): %v", file.Name, file.RealPath, err)
+		logger.Errorf("Failed to open image file '%s' (path: %s): %v", redactPreviewIdentifier(file.Name), redactPreviewIdentifier(file.RealPath), err)
 		return nil, fmt.Errorf("failed to open image file: %w", err)
 	}
 	defer f.Close()
@@ -512,7 +545,7 @@ func GeneratePreviewWithCacheHash(ctx context.Context, file iteminfo.ExtendedFil
 	if strings.HasPrefix(file.Type, "image") && file.Size > iteminfo.LargeFileSizeThreshold &&
 		!iteminfo.IsRawImage(strings.ToLower(filepath.Ext(file.Name))) {
 		message := fmt.Sprintf("Image file too large for preview: %s (size: %d bytes, limit: %d bytes)",
-			file.Name, file.Size, iteminfo.LargeFileSizeThreshold)
+			redactPreviewIdentifier(file.Name), file.Size, iteminfo.LargeFileSizeThreshold)
 		logger.Warning(message)
 		return nil, errors.New(message)
 	}
@@ -575,7 +608,7 @@ func GeneratePreviewWithCacheHash(ctx context.Context, file iteminfo.ExtendedFil
 
 	if len(imageBytes) < minPreviewSize {
 		logger.Errorf("Generated image too small for '%s' (type: %s): %d bytes - likely an error occurred",
-			file.Name, file.Type, len(imageBytes))
+			redactPreviewIdentifier(file.Name), file.Type, len(imageBytes))
 		_ = service.fileCache.Store(ctx, cacheKey, []byte{})
 		return nil, ErrPreviewTooSmall
 	}
