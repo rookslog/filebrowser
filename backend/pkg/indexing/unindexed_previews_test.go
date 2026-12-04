@@ -197,3 +197,5 @@ func TestSetFilePreviewFlagsMetadataOnly_SizeAndRawRules(t *testing.T) {
 		})
 	}
 }
+
+// CI workflow trigger after enabling fork Actions.
