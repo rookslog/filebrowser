@@ -74,3 +74,5 @@ func TestRedactLogHelpers(t *testing.T) {
 		t.Fatalf("redacted redactLogIdentifier = %q, want [redacted]", got)
 	}
 }
+
+// CI workflow trigger after enabling fork Actions.
