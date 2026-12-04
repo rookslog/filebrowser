@@ -4,9 +4,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gtsteffaniak/filebrowser/backend/pkg/settings"
 	activitydb "github.com/gtsteffaniak/filebrowser/backend/internal/database/activity"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/database/sqldb"
+	"github.com/gtsteffaniak/filebrowser/backend/pkg/settings"
 	"github.com/gtsteffaniak/go-logger/logger"
 )
 
@@ -27,11 +27,12 @@ type Recorder struct {
 	stopCh  chan struct{}
 	doneCh  chan struct{}
 
-	maxBuffer     int
-	flushInterval time.Duration
-	retentionDays int
-	enabled       bool
-	stopped       bool
+	maxBuffer         int
+	flushInterval     time.Duration
+	retentionDays     int
+	enabled           bool
+	purgeWhenDisabled bool
+	stopped           bool
 }
 
 var (
@@ -62,21 +63,26 @@ func Initialize(store *sqldb.SQLStore, cfg settings.Database) {
 		retentionDays = 30
 	}
 
+	var activityStore Store
+	if store != nil {
+		activityStore = store
+	}
 	r := &Recorder{
-		store:         store,
-		buffer:        make([]activitydb.Entry, 0, 256),
-		flushCh:       make(chan struct{}, 1),
-		stopCh:        make(chan struct{}),
-		doneCh:        make(chan struct{}),
-		maxBuffer:     maxBuffer,
-		flushInterval: time.Duration(flushSeconds) * time.Second,
-		retentionDays: retentionDays,
-		enabled:       !act.Disabled,
+		store:             activityStore,
+		buffer:            make([]activitydb.Entry, 0, 256),
+		flushCh:           make(chan struct{}, 1),
+		stopCh:            make(chan struct{}),
+		doneCh:            make(chan struct{}),
+		maxBuffer:         maxBuffer,
+		flushInterval:     time.Duration(flushSeconds) * time.Second,
+		retentionDays:     retentionDays,
+		enabled:           !act.Disabled,
+		purgeWhenDisabled: settings.Config.Server.Privacy.PurgeActivityWhenDisabled,
 	}
 	globalRecorder = r
 	go r.loop()
 
-	if r.enabled {
+	if r.shouldPurge() {
 		if n, err := r.purgeExpired(); err != nil {
 			logger.Warningf("activity retention purge on startup failed: %v", err)
 		} else if n > 0 {
@@ -152,7 +158,7 @@ func (r *Recorder) loop() {
 		case <-r.flushCh:
 			r.flush()
 		case <-purgeTicker.C:
-			if r.enabled {
+			if r.shouldPurge() {
 				if n, err := r.purgeExpired(); err != nil {
 					logger.Warningf("activity retention purge failed: %v", err)
 				} else if n > 0 {
@@ -197,7 +203,14 @@ func (r *Recorder) flush() {
 	}
 }
 
+func (r *Recorder) shouldPurge() bool {
+	return r.store != nil && (r.enabled || r.purgeWhenDisabled)
+}
+
 func (r *Recorder) purgeExpired() (int64, error) {
+	if r.store == nil {
+		return 0, nil
+	}
 	cutoff := time.Now().Add(-time.Duration(r.retentionDays) * 24 * time.Hour).Unix()
 	return r.store.PurgeActivityBefore(cutoff)
 }

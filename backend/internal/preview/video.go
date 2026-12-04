@@ -19,7 +19,7 @@ import (
 func (s *Service) GenerateVideoPreview(ctx context.Context, videoPath, previewSize string, percentageSeek int) ([]byte, error) {
 	// Validate file exists before processing
 	if _, err := os.Stat(videoPath); err != nil {
-		logger.Errorf("Video file does not exist or is not accessible: '%s': %v", videoPath, err)
+		logger.Errorf("Video file does not exist or is not accessible: '%s': %v", redactPreviewIdentifier(videoPath), err)
 		return nil, fmt.Errorf("video file not accessible: %w", err)
 	}
 
@@ -59,7 +59,7 @@ func (s *Service) GenerateVideoPreview(ctx context.Context, videoPath, previewSi
 	}
 
 	if s.ffmpegService == nil {
-		logger.Errorf("FFmpeg service not available for file '%s'", videoPath)
+		logger.Errorf("FFmpeg service not available for file '%s'", redactPreviewIdentifier(videoPath))
 		return nil, fmt.Errorf("FFmpeg service not available")
 	}
 
@@ -81,7 +81,7 @@ func (s *Service) GenerateVideoPreview(ctx context.Context, videoPath, previewSi
 
 	previewBytes := buf.Bytes()
 	if len(previewBytes) == 0 {
-		logger.Errorf("FFmpeg service returned empty result for '%s'", videoPath)
+		logger.Errorf("FFmpeg service returned empty result for '%s'", redactPreviewIdentifier(videoPath))
 		return nil, fmt.Errorf("video preview generation returned empty result")
 	}
 
