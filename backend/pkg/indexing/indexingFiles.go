@@ -69,6 +69,7 @@ type Options struct {
 
 	// Filesystem info retrieval options
 	SkipExtendedAttrs bool   // Skip hasPreview and other extended attributes
+	SkipIndexDB       bool   // Skip index DB reads/writes (unindexed/viewable-only paths)
 	FollowSymlinks    bool   // Whether to follow symlinks or return symlink info
 	ShowHidden        bool   // Whether to include hidden files/directories
 	HideFileExt       string // Hide files based on extensions
@@ -637,7 +638,8 @@ func (idx *Index) getDirInfoFromContext(ctx *PathContext, isViewable, isIndexabl
 		Recursive:         false,
 		CheckViewable:     true,
 		IsRoutineScan:     req.IsRoutineScan,
-		SkipExtendedAttrs: req.SkipExtendedAttrs || !isIndexable,
+		SkipExtendedAttrs: req.SkipExtendedAttrs,
+		SkipIndexDB:       !isIndexable,
 		FollowSymlinks:    req.FollowSymlinks,
 		ShowHidden:        req.ShowHidden,
 		HideFileExt:       req.HideFileExt,
@@ -650,10 +652,12 @@ func (idx *Index) getDirInfoFromContext(ctx *PathContext, isViewable, isIndexabl
 	// Persist index rows and folder sizes in the background so API listing
 	// latency stays independent of index DB write throughput. Coalesced per path so a slow
 	// DB cannot accumulate one goroutine per request.
-	indexPath := ctx.IndexPath
-	idx.bgWork.submit("persist|"+indexPath, func() {
-		idx.persistDirectoryListing(indexPath, indexableInfo, opts)
-	})
+	if !opts.SkipIndexDB && indexableInfo != nil {
+		indexPath := ctx.IndexPath
+		idx.bgWork.submit("persist|"+indexPath, func() {
+			idx.persistDirectoryListing(indexPath, indexableInfo, opts)
+		})
+	}
 	return dirFileInfo, nil
 }
 
@@ -673,7 +677,7 @@ func (idx *Index) RefreshDirectoryAsync(indexPath string) {
 // RefreshDirectory performs. Listings without extended attributes carry
 // placeholder preview values and must not overwrite index rows.
 func (idx *Index) persistDirectoryListing(indexPath string, indexableInfo *iteminfo.FileInfo, opts Options) {
-	if indexableInfo == nil || opts.SkipExtendedAttrs || opts.IsRoutineScan || idx.db == nil {
+	if indexableInfo == nil || opts.SkipExtendedAttrs || opts.SkipIndexDB || opts.IsRoutineScan || idx.db == nil {
 		return
 	}
 	idx.UpdateMetadata(indexableInfo, nil, true)
@@ -844,6 +848,7 @@ func (idx *Index) GetFsInfoViewableOnly(adjustedPath string, followSymlinks bool
 		CheckViewable:     true,
 		IsRoutineScan:     false,
 		SkipExtendedAttrs: true,
+		SkipIndexDB:       true,
 		FollowSymlinks:    followSymlinks,
 		ShowHidden:        showHidden,
 	})
@@ -864,7 +869,7 @@ func (idx *Index) fetchExtendedAttributes(indexPath string, opts Options) map[st
 func (idx *Index) fetchDirectoryCache(indexPath string, opts Options) (map[string]bool, map[string]*iteminfo.ItemInfo) {
 	subdirHasPreviewMap := make(map[string]bool)
 
-	if opts.SkipExtendedAttrs || opts.Recursive {
+	if opts.SkipExtendedAttrs || opts.SkipIndexDB || opts.Recursive {
 		return subdirHasPreviewMap, nil
 	}
 
@@ -933,7 +938,7 @@ func (idx *Index) processDirectoryItem(file os.FileInfo, indexPath string, subdi
 	itemInfo.Size = idx.GetFolderSizeForDisplay(childIndexPath)
 
 	// Use batched hasPreview map if available
-	if !opts.SkipExtendedAttrs && subdirHasPreviewMap != nil {
+	if !opts.SkipExtendedAttrs && !opts.SkipIndexDB && subdirHasPreviewMap != nil {
 		if hasPreviewValue, exists := subdirHasPreviewMap[childIndexPath]; exists {
 			itemInfo.HasPreview = hasPreviewValue
 		}
@@ -992,7 +997,7 @@ func (idx *Index) processFileItem(file os.FileInfo, indexPath string, opts Optio
 		if cached != nil {
 			itemInfo.HasPreview = cached.HasPreview
 			usedCachedPreview = true
-		} else if !idx.Config.ResolvedRules.IndexingDisabled && opts.Recursive {
+		} else if !opts.SkipIndexDB && !idx.Config.ResolvedRules.IndexingDisabled && opts.Recursive {
 			simpleType := strings.Split(itemInfo.Type, "/")[0]
 			if simpleType == "audio" {
 				previousInfo, exists := idx.GetReducedMetadata(fullCombined, false)
@@ -1003,7 +1008,13 @@ func (idx *Index) processFileItem(file os.FileInfo, indexPath string, opts Optio
 			}
 		}
 		if !usedCachedPreview {
-			setFilePreviewFlags(itemInfo, fullCombined)
+			if opts.SkipIndexDB {
+				// Unindexed/viewable-only listings compute display-time preview eligibility
+				// from metadata only (no file opens for audio album art before access checks).
+				setFilePreviewFlagsMetadataOnly(itemInfo)
+			} else {
+				setFilePreviewFlags(itemInfo, fullCombined)
+			}
 		}
 		bubblesUpHasPreview = iteminfo.ShouldBubbleUpToFolderPreview(*itemInfo)
 	} else {
@@ -1038,7 +1049,7 @@ func (idx *Index) GetDirInfoCore(dirInfo *os.File, stat os.FileInfo, indexPath s
 	dirInfos := []iteminfo.ItemInfo{}
 	// Items indexing would persist: API listings may include viewable-only or
 	// hidden entries that RefreshDirectory (ShowHidden=false) never indexes.
-	collectIndexable := opts.CheckViewable && !opts.Recursive && scanner == nil && !opts.SkipExtendedAttrs
+	collectIndexable := opts.CheckViewable && !opts.Recursive && scanner == nil && !opts.SkipExtendedAttrs && !opts.SkipIndexDB
 	var indexableFiles []iteminfo.ExtendedItemInfo
 	var indexableFolders []iteminfo.ItemInfo
 	processedCount := 0
@@ -1644,8 +1655,11 @@ func IsHidden(realPath string) bool {
 	return false
 }
 
-// setFilePreviewFlags determines if a file should have a preview based on its type
-func setFilePreviewFlags(fileInfo *iteminfo.ItemInfo, realPath string) {
+// setFilePreviewFlagsMetadataOnly determines preview eligibility using only
+// already-stat'd metadata (name, size, MIME type) and server conversion settings,
+// without opening the file on disk. Audio album-art probing is omitted because
+// it requires reading file headers/tags.
+func setFilePreviewFlagsMetadataOnly(fileInfo *iteminfo.ItemInfo) {
 	if fileInfo.Size == 0 {
 		return
 	}
@@ -1688,9 +1702,7 @@ func setFilePreviewFlags(fileInfo *iteminfo.ItemInfo, realPath string) {
 		fileInfo.HasPreview = settings.CanConvertVideo(ext)
 		return
 	case "audio":
-		ext := strings.ToLower(filepath.Ext(fileInfo.Name))
-		hasArt := iteminfo.HasAlbumArt(realPath, ext)
-		fileInfo.HasPreview = hasArt
+		// Audio album art requires opening the file; omitted in metadata-only mode.
 		return
 	}
 	// Check for office docs and PDFs
@@ -1708,6 +1720,19 @@ func setFilePreviewFlags(fileInfo *iteminfo.ItemInfo, realPath string) {
 		fileInfo.HasPreview = true
 		return
 	}
+}
+
+// setFilePreviewFlags determines if a file should have a preview based on its type
+func setFilePreviewFlags(fileInfo *iteminfo.ItemInfo, realPath string) {
+	if fileInfo.Size == 0 {
+		return
+	}
+	if strings.Split(fileInfo.Type, "/")[0] == "audio" {
+		ext := strings.ToLower(filepath.Ext(fileInfo.Name))
+		fileInfo.HasPreview = iteminfo.HasAlbumArt(realPath, ext)
+		return
+	}
+	setFilePreviewFlagsMetadataOnly(fileInfo)
 }
 
 // IsViewable checks if a path is viewable (allows FS access)
